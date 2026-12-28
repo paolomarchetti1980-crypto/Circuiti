@@ -3116,8 +3116,41 @@ function fit(){
 }
 /* il vero <input type=file> sta SOPRA il bottone (trasparente): il tocco arriva direttamente all'input,
    senza passare da <label for>, che alcune viste integrate (es. l'app Claude) ignorano */
+/* "Scatta una foto": la fotocamera si apre dentro l'app. Con l'app Fotocamera del telefono, su Android la pagina
+   veniva spesso chiusa per liberare memoria mentre si scattava: al ritorno l'app ripartiva da capo e la foto andava persa */
+const CAN_CAM = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+const CAM_APP_BTN = `<span class="btn big pick">Scatta una foto<input type="file" accept="image/*" capture="environment" data-pick="1" aria-label="Scatta una foto"></span>`;
+function stopCam(){ const st = ui.camStream; ui.camStream = null; if(st) st.getTracks().forEach(t => { try{ t.stop(); }catch(e){} }); }
+function camAttach(){ const v = document.getElementById('camv'); if(v && ui.camStream && v.srcObject !== ui.camStream){ v.srcObject = ui.camStream; v.play().catch(() => {}); } }
+async function openCam(){
+  if(!EDIT || !isMgr()) return;
+  stopCam(); ui.camErr = null; ui.camOn = false; openSheet('cam');
+  try{
+    const st = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 4096 }, height: { ideal: 3072 } } });
+    if(ui.sheet !== 'cam'){ st.getTracks().forEach(t => t.stop()); return; }
+    ui.camStream = st; ui.camOn = true; renderSheet();
+  }catch(e){ ui.camErr = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? 'deny' : 'fail'; renderSheet(); }
+}
+async function camShot(){
+  const st = ui.camStream; if(!st || ui.camBusy) return;
+  ui.camBusy = true; const done = busy('Scatto…');
+  try{
+    const tr = st.getVideoTracks()[0]; let blob = null;
+    /* foto alla massima risoluzione della fotocamera, dove il browser lo permette; altrimenti il fotogramma del video */
+    try{ if(window.ImageCapture && tr){ blob = await new ImageCapture(tr).takePhoto(); } }catch(e){ blob = null; }
+    if(!blob){ const v = document.getElementById('camv'); if(!v || !v.videoWidth) throw new Error('video');
+      const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0);
+      blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92)); }
+    if(!blob) throw new Error('blob');
+    stopCam();
+    const p = await readPhoto(new File([blob], 'foto.jpg', { type: blob.type || 'image/jpeg' }));
+    ui.crop = { w: p.w, h: p.h, img: p.img, pts: [], closed: false };
+    openSheet('crop');
+  }catch(e){ toast('Lo scatto non è riuscito: riprova, oppure usa "Scegli dalla galleria".'); }
+  finally{ ui.camBusy = false; done(); }
+}
 const PICK_BTNS = `<span class="btn primary big pick">Scegli dalla galleria<input type="file" accept="image/*,.nef,.nrw,.cr2,.cr3,.arw,.dng,.orf,.rw2,.pef,.raf,.srw" data-pick="1" aria-label="Scegli dalla galleria"></span>
-  <span class="btn big pick">Scatta una foto<input type="file" accept="image/*" capture="environment" data-pick="1" aria-label="Scatta una foto"></span>`;
+  ${CAN_CAM ? `<button class="btn big" data-act="cam">Scatta una foto</button>` : CAM_APP_BTN}`;
 function renderTop(){
   const w = curWall();
   document.querySelectorAll('#secbar button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === ui.section)));
@@ -4244,6 +4277,7 @@ function sqSheet(mode){
 }
 function renderSheet(){
   const el = $('#sheet'), card = $('#card');
+  if(ui.camStream && ui.sheet !== 'cam') stopCam();
   if(!ui.sheet){ el.hidden = true; card.innerHTML = ''; return; }
   const w = curWall(), c = curCircuit();
   let h = '';
@@ -4441,6 +4475,13 @@ function renderSheet(){
        ui.imgUrl ? `<img class="out" src="${ui.imgUrl}" alt="Circuito sul muro"><p class="note" style="margin:0 0 12px">Tieni premuto sull'immagine per salvarla o condividerla.</p>` :
        `<p>Preparo l'immagine…</p>`)+
       `<div class="row"><button class="btn primary" data-act="close">Chiudi</button></div>`;
+  } else if(ui.sheet === 'cam'){
+    h = `<h2>Scatta una foto</h2>`+
+      (ui.camErr ? `<p class="hint">${ui.camErr === 'deny' ? 'L\'app non ha il permesso di usare la fotocamera. Puoi darlo dalle impostazioni del browser (icona accanto all\'indirizzo), oppure usare l\'app Fotocamera del telefono.' : 'Non riesco ad aprire la fotocamera qui. Puoi usare l\'app Fotocamera del telefono.'}</p>`+
+        `<div class="row" style="margin-top:10px"><button class="btn" data-act="close">Annulla</button>${CAM_APP_BTN.replace('btn big pick', 'btn primary pick')}</div>`
+      : `<p class="hint">${ui.camOn ? (BO() ? 'Inquadra tutto il settore, poi premi Scatta.' : 'Inquadra tutto il muro, poi premi Scatta.') : 'Apro la fotocamera…'}</p>`+
+        `<div style="background:#000;border-radius:8px;overflow:hidden;line-height:0;min-height:30vh"><video id="camv" autoplay playsinline muted style="width:100%;max-height:62vh;object-fit:contain;display:block"></video></div>`+
+        `<div class="row" style="margin-top:10px"><button class="btn" data-act="close">Annulla</button><button class="btn primary big" data-act="camshot" ${ui.camOn ? '' : 'disabled'}>Scatta</button></div>`);
   } else if(ui.sheet === 'crop' && ui.crop){
     const cr = ui.crop;
     const ptsAttr = cr.pts.map(p => (p.x*100)+','+(p.y*100)).join(' ');
@@ -4473,6 +4514,7 @@ function renderSheet(){
   } else { ui.sheet = null; el.hidden = true; return; }
   const cb0 = $('#cropbox'), keep = cb0 ? [cb0.scrollLeft, cb0.scrollTop] : null;
   card.innerHTML = h;
+  if(ui.sheet === 'cam') camAttach();
   /* password: un occhio per vederla in chiaro mentre la si scrive */
   card.querySelectorAll('input[type=password]').forEach(inp => {
     const w = document.createElement('span'); w.className = 'pwrap'; inp.parentNode.insertBefore(w, inp); w.appendChild(inp);
@@ -5395,6 +5437,8 @@ document.addEventListener('click', e => {
       { const l = secWalls(); S.active = l[0] ? l[0].id : (S.walls[0] ? S.walls[0].id : null); }
       if(BO()) ui.bLevel = 'sectors';
       ui.sel = null; ui.sheet = null; ui.confirm = null; touch(); render(); renderSheet(); toast(BO() ? 'Settore eliminato. Ricordati di pubblicare.' : 'Muro eliminato. Ricordati di pubblicare.'); break;
+    case 'cam': openCam(); break;
+    case 'camshot': camShot(); break;
     case 'close': ui.sheet = null; ui.confirm = null; renderSheet(); break;
     case 'csearch': openSheet('csearch'); break;
     case 'sqang': ui.sq.ang = b.dataset.v; saveCF(); afterFilter(); renderSheet(); break;
