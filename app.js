@@ -2490,7 +2490,7 @@ function circuitSVG(c, W, alpha, o){
     const env = { W, H: o.H || 1e9, segs, badges: [], shapes: [], busy: null };
     /* posizioni: un primo giro in ordine, poi due giri di ritocco in cui ogni numero vede anche quelli venuti dopo */
     /* le posizioni costano (tre giri di ricerca): si ricordano finché il circuito e la vista non cambiano */
-    const ckey = [c.id, W, br, o.lines ? 1 : 0, o.boulder ? 1 : 0, 'v4', labels.map(L => L.label + '@' + Math.round(L.h.x) + ',' + Math.round(L.h.y)).join('|'),
+    const ckey = [c.id, W, br, o.lines ? 1 : 0, o.boulder ? 1 : 0, 'v5', labels.map(L => L.label + '@' + Math.round(L.h.x) + ',' + Math.round(L.h.y)).join('|'),
       c.holds.map(h => (h.cid || '') + Math.round(h.x) + ',' + Math.round(h.y) + h.role + (h.hand || '') + (h.poly ? h.poly.length : 0)).join('|')].join('#');
     const cached = LBL_CACHE.get(ckey);
     const P = cached ? cached.map(ps => ps.map(p => ({ x: p.x, y: p.y }))) : [];
@@ -2499,7 +2499,7 @@ function circuitSVG(c, W, alpha, o){
       env.badges = []; P.forEach((ps, j) => { if(j !== li && ps) ps.forEach(p => env.badges.push([p.x, p.y, labels[j].key === L.key])); });
       const glue = labels.some((M, j) => j !== li && M.key === L.key);
       /* più passaggi: bolle fuse, una per passaggio, ognuna nel colore della sua mano e tangente alla presa */
-      P[li] = placeBubbles(L.h, W, br, gap, env, L.segs ? L.segs.length : 1, L.tw, glue); };
+      P[li] = placeBubbles(L.h, W, !o.boulder && /^S\d*$/.test(L.label) ? br*START_K : br, gap, env, L.segs ? L.segs.length : 1, L.tw, glue); };
     if(!cached){
       labels.forEach((L, li) => place(li));
       for(let r = 0; r < 2; r++) labels.forEach((L, li) => place(li));
@@ -2525,10 +2525,12 @@ function circuitSVG(c, W, alpha, o){
         return;
       }
       const isS = /^S\d*$/.test(L.label), isT = L.label === 'T', bst = `fill="${L.col}" stroke="${L.ha}" stroke-opacity=".7" stroke-width="${br*0.22}"`;
-      s += (isS ? `<rect x="${(pos.x - br*0.95).toFixed(1)}" y="${(pos.y - br*0.95).toFixed(1)}" width="${(br*1.9).toFixed(1)}" height="${(br*1.9).toFixed(1)}" rx="${(br*0.32).toFixed(1)}" ${bst}/>` :
+      /* circuiti: la partenza ha un'etichetta più grande con il bordo bianco, perché si trovi subito */
+      const bigS = isS && !o.boulder, kb = bigS ? START_K : 1;
+      s += (isS ? `<rect x="${(pos.x - br*0.95*kb).toFixed(1)}" y="${(pos.y - br*0.95*kb).toFixed(1)}" width="${(br*1.9*kb).toFixed(1)}" height="${(br*1.9*kb).toFixed(1)}" rx="${(br*0.32*kb).toFixed(1)}" ${bigS ? `fill="${L.col}" stroke="#fff" stroke-width="${br*0.3}"` : bst}/>` :
             isT ? `<path d="M${bx},${(pos.y - br*1.32).toFixed(1)}L${(pos.x + br*1.32).toFixed(1)},${by}L${bx},${(pos.y + br*1.32).toFixed(1)}L${(pos.x - br*1.32).toFixed(1)},${by}Z" stroke-linejoin="round" ${bst}/>` :
             `<circle cx="${bx}" cy="${by}" r="${br}" ${bst}/>`)+
-           `<text x="${bx}" y="${by}" dy=".35em" text-anchor="middle" font-family="Barlow Semi Condensed, Arial, sans-serif" font-weight="700" font-size="${br*(L.label.length>3?0.62:L.label.length>2?0.8:1.02)}" fill="${inkOn(L.col)}">${L.label}</text>`;
+           `<text x="${bx}" y="${by}" dy=".35em" text-anchor="middle" font-family="Barlow Semi Condensed, Arial, sans-serif" font-weight="700" font-size="${br*(L.label.length>3?0.62:L.label.length>2?0.8:1.02)*(bigS ? 1.25 : 1)}" fill="${inkOn(L.col)}">${L.label}</text>`;
     });
   }
   return s + '</g>';
@@ -2549,6 +2551,7 @@ function draftInner(w){
 /* boulder: contorno disegnato a mano (nuova presa, oppure ridisegna quella selezionata) */
 /* boulder: segni di partenza "come in gara". Ogni segno è un punto toccato sulla presa; si disegna come una tacca
    che esce dal contorno in quella direzione. Al massimo 4 (mani e piedi). */
+const START_K = 1.3;   /* misura dell'etichetta di partenza nei circuiti, rispetto ai numeri */
 const isStart = h => h && (h.role === 'start' || h.role === 'foot');
 function startMarks(c){ return c ? c.holds.reduce((t, h) => t + (isStart(h) ? Math.max(1, (h.marks || []).length) : 0), 0) : 0; }
 function addMark(c, h, x, y){
